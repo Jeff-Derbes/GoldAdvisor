@@ -1,85 +1,68 @@
 -- Market.lua
 -- Auctionator (primary) and TSM (optional) price integration.
 -- Calculates per-method market modifiers and human-readable labels.
+--
+-- Price history note: Auctionator's public API (v1) exposes only three functions:
+--   GetAuctionPriceByItemID, GetAuctionPriceByItemLink, MultiSearch.
+-- There is NO history endpoint. We build our own rolling history via DB.RecordItemPrice
+-- and DB.GetStoredPriceAvg, recording a snapshot every time we read a price.
 
 local GA = GoldAdvisor
 
--- Item link cache: itemID → itemLink (resolved once, reused)
-local itemLinkCache = {}
-
-local function GetItemLink(itemID)
-    if itemLinkCache[itemID] then return itemLinkCache[itemID] end
-    local link = select(2, GetItemInfo(itemID))
-    if link then
-        itemLinkCache[itemID] = link
-    end
-    return link
-end
-
 -- ── Auctionator ───────────────────────────────────────────────────────────────
 
-local function GetAuctionatorPrice(itemLink)
+local function GetAuctionatorPrice(itemID)
     if not GA.hasAuctionator then return nil end
-    return Auctionator.API.v1.GetAuctionPriceByItemLink("GoldAdvisor", itemLink)
+    return Auctionator.API.v1.GetAuctionPriceByItemID("GoldAdvisor", itemID)
 end
 
-local function GetAuctionatorHistoryAvg(itemLink, days)
-    if not GA.hasAuctionator then return nil end
-    if not Auctionator.API.v1.GetPriceHistoryByItemLink then return nil end
-
-    local history = Auctionator.API.v1.GetPriceHistoryByItemLink("GoldAdvisor", itemLink)
-    if not history or #history == 0 then return nil end
-
-    local cutoff = time() - (days * 86400)
-    local sum, count = 0, 0
-    for _, entry in ipairs(history) do
-        if entry.time >= cutoff then
-            sum   = sum + entry.price
-            count = count + 1
-        end
-    end
-    return count > 0 and math.floor(sum / count) or nil
-end
-
--- ── TSM (optional) ────────────────────────────────────────────────────────────
+-- ── TSM (optional, TSMAPI global) ────────────────────────────────────────────
 
 local function GetTSMRegionAvg(itemID)
     if not GA.hasTSM then return nil end
     local itemString = "i:" .. itemID
-    return TSM_API.GetCustomPriceValue("dbregionmarketavg", itemString)
+    return TSMAPI.GetCustomPriceValue("dbregionmarketavg", itemString)
 end
 
--- ── Per-item modifier ─────────────────────────────────────────────────────────
+-- ── Per-item market ratio ─────────────────────────────────────────────────────
+-- Returns (current / 14d avg). Records a price snapshot each call.
+-- Returns nil if no price data available (caller defaults to 1.0).
 
--- Returns a raw ratio: (current / 14d avg). nil if no data.
 local function GetItemMarketRatio(itemID)
-    local link = GetItemLink(itemID)
-    if not link then return nil end
-
-    local current = GetAuctionatorPrice(link)
-    if not current then
-        -- Try TSM current price as fallback
+    -- Read current price
+    local current = GetAuctionatorPrice(itemID)
+    if not current or current <= 0 then
+        -- TSM fallback for current price
         if GA.hasTSM then
-            current = TSM_API.GetCustomPriceValue("dbmarket", "i:" .. itemID)
+            current = TSMAPI.GetCustomPriceValue("dbmarket", "i:" .. itemID)
         end
     end
 
-    local avg = GetAuctionatorHistoryAvg(link, GA.MARKET_HISTORY_DAYS)
-    if not avg and GA.hasTSM then
-        avg = GetTSMRegionAvg(itemID)
+    if not current or current <= 0 then return nil end
+
+    -- Record snapshot for our rolling history
+    GA:RecordItemPrice(itemID, current)
+
+    -- Get our stored 14-day average (may be nil on first day of use)
+    local avg = GA:GetStoredPriceAvg(itemID, GA.MARKET_HISTORY_DAYS)
+    if not avg then
+        -- TSM region avg as a one-time baseline if we have no history yet
+        if GA.hasTSM then
+            avg = TSMAPI.GetCustomPriceValue("dbregionmarketavg", "i:" .. itemID)
+        end
     end
 
-    if not current or not avg or avg == 0 then return nil end
+    if not avg or avg <= 0 then return nil end
     return current / avg
 end
 
 -- ── Aggregate method modifier ─────────────────────────────────────────────────
-
 -- Returns the average market ratio across a method's signal items.
--- Falls back to 1.0 (normal) if no data is available.
+-- Falls back to 1.0 (Normal) if no signal items or no price data.
+
 function GA:GetAggregateMarketMod(method)
     local items = GA.SignalItems[method]
-    if not items or #items == 0 then return 1.0 end
+    if not items or #items == 0 then return GA.MarketMods.normal end
 
     local sum, count = 0, 0
     for _, itemID in ipairs(items) do
@@ -90,15 +73,13 @@ function GA:GetAggregateMarketMod(method)
         end
     end
 
-    if count == 0 then return 1.0 end
+    if count == 0 then return GA.MarketMods.normal end
     local avgRatio = sum / count
 
-    local hot  = GA.MARKET_HOT_THRESHOLD
-    local slow = GA.MARKET_SLOW_THRESHOLD   -- negative value, e.g. -0.15
-
-    if (avgRatio - 1) >= hot then
+    -- avgRatio is current/avg; deviation from 1.0 determines the label
+    if (avgRatio - 1) >= GA.MARKET_HOT_THRESHOLD then
         return GA.MarketMods.hot
-    elseif (avgRatio - 1) <= slow then
+    elseif (avgRatio - 1) <= GA.MARKET_SLOW_THRESHOLD then
         return GA.MarketMods.slow
     else
         return GA.MarketMods.normal
@@ -107,7 +88,6 @@ end
 
 -- ── Market label ──────────────────────────────────────────────────────────────
 
--- Returns a display string: "Hot", "Normal", or "Slow".
 function GA:GetMarketLabel(method)
     local mod = GA:GetAggregateMarketMod(method)
     if mod >= GA.MarketMods.hot then
@@ -119,15 +99,15 @@ function GA:GetMarketLabel(method)
     end
 end
 
--- ── Market badge text (with color codes) ─────────────────────────────────────
+-- ── Market badge (with color codes) ──────────────────────────────────────────
 
 function GA:GetMarketBadge(method)
     local label = GA:GetMarketLabel(method)
     if label == "Hot" then
-        return "|cffFF4500Hot|r"      -- orange-red
+        return "|cffFF4500Hot|r"
     elseif label == "Slow" then
-        return "|cff6699CCSlow|r"     -- muted blue
+        return "|cff6699CCSlow|r"
     else
-        return "|cff66CC66Normal|r"   -- green
+        return "|cff66CC66Normal|r"
     end
 end

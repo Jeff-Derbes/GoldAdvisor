@@ -13,6 +13,7 @@ GA._frame = frame
 frame:RegisterEvent("ADDON_LOADED")
 frame:RegisterEvent("PLAYER_MONEY")
 frame:RegisterEvent("PLAYER_ENTERING_WORLD")
+frame:RegisterEvent("CHAT_MSG_LOOT")
 
 frame:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
@@ -26,6 +27,10 @@ frame:SetScript("OnEvent", function(self, event, ...)
 
     elseif event == "PLAYER_ENTERING_WORLD" then
         GA:OnPlayerEnteringWorld()
+
+    elseif event == "CHAT_MSG_LOOT" then
+        local msg, senderName = ...
+        GA:OnLootReceived(msg, senderName or "")
     end
 end)
 
@@ -35,6 +40,7 @@ function GA:OnAddonLoaded()
     GA:InitDB()
     GA:CheckDependencies()
     GA:BuildSessionPanel()   -- always-present HUD (hidden until session starts)
+    GA:BuildDailyBriefing()  -- pre-build so it's ready on PLAYER_ENTERING_WORLD
     GA:RestoreActiveSession()
 
     print(GA.PREFIX .. "Loaded. Type |cffFFD100/ga|r to open.")
@@ -48,31 +54,27 @@ function GA:OnPlayerEnteringWorld()
         GoldAdvisorCharDB.lastLoginGold = GetMoney()
     end
 
-    -- Show daily briefing if enabled (Phase 5)
-    -- GA:ShowDailyBriefing()
+    -- Delay briefing slightly so UI is settled after loading screen
+    C_Timer.After(2, function() GA:ShowDailyBriefing() end)
 end
 
 -- ── Dependency detection ──────────────────────────────────────────────────────
 
 function GA:CheckDependencies()
     GA.hasAuctionator = (Auctionator ~= nil and Auctionator.API ~= nil)
-    GA.hasTSM         = (TSM_API ~= nil)
+    GA.hasTSM         = (TSMAPI ~= nil)  -- correct global is TSMAPI, not TSM_API
 
     if not GA.hasAuctionator then
         print(GA.PREFIX
             .. "|cffFF9900Auctionator not found.|r Market features disabled. "
             .. "Install and scan Auctionator for full functionality.")
     end
-
-    if GA.hasTSM then
-        -- TSM present but supplemental only; no message needed
-    end
 end
 
 -- ── Slash commands ────────────────────────────────────────────────────────────
 
 local function HandleSlash(msg)
-    msg = msg:lower():trim()
+    msg = strtrim(msg:lower())
 
     if msg == "" or msg == "open" then
         GA:ToggleMainFrame()
@@ -88,7 +90,7 @@ local function HandleSlash(msg)
         end
 
     elseif msg == "end" or msg == "stop" then
-        GA:EndSession(nil)
+        GA:PromptEndSession()
 
     elseif msg == "status" then
         if GA.activeSession then

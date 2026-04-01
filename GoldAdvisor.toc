@@ -1,4 +1,4 @@
-## Interface: 110002
+## Interface: 120001
 ## Title: GoldAdvisor
 ## Notes: Contextual gold-making recommendations based on market data and your session history.
 ## Author: Jeff Derbes
@@ -19,4 +19,5 @@ UI\MainFrame.lua
 UI\RecommendPanel.lua
 UI\SessionPanel.lua
 UI\HistoryPanel.lua
+UI\DailyBriefing.lua
 Core.lua

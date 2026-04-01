@@ -1,0 +1,11 @@
+package-as: GoldAdvisor
+
+ignore:
+  - .pkgmeta
+  - README.md
+  - GoldAdvisor-Spec.md
+  - CLAUDE.md
+  - .git
+  - .gitignore
+
+# LibStub is bundled directly in libs/LibStub.lua — no external needed.

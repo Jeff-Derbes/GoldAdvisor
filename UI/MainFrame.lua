@@ -164,8 +164,6 @@ function GA:BuildSettingsPanel(parent)
         return cb
     end
 
-    panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge"):SetText("Settings")
-    -- reposition title
     local title = panel:CreateFontString(nil, "OVERLAY", "GameFontNormalLarge")
     title:SetPoint("TOPLEFT", panel, "TOPLEFT", 10, y)
     title:SetText("Settings")

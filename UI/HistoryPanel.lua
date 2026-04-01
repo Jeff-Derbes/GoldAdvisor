@@ -61,16 +61,51 @@ function GA:BuildHistoryPanel(parent)
     panel.subTabs = subTabs
 
     -- ── Scroll frame (shared by both views) ───────────────────────────────────
-    local scroll = CreateFrame("ScrollFrame", nil, panel, "UIPanelScrollFrameTemplate")
+    -- Using plain ScrollFrame + manual Slider to avoid the deprecated
+    -- UIPanelScrollFrameTemplate (deprecated since 10.1.0).
+    local scroll = CreateFrame("ScrollFrame", nil, panel)
     scroll:SetPoint("TOPLEFT", subTabBar, "BOTTOMLEFT", 4, -4)
-    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -24, 4)
+    scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -18, 4)
     panel.scroll = scroll
 
     local scrollChild = CreateFrame("Frame", nil, scroll)
-    scrollChild:SetWidth(scroll:GetWidth())
     scrollChild:SetHeight(1)  -- grows dynamically
     scroll:SetScrollChild(scrollChild)
     panel.scrollChild = scrollChild
+
+    -- Scrollbar
+    local scrollBar = CreateFrame("Slider", nil, panel)
+    scrollBar:SetPoint("TOPLEFT", scroll, "TOPRIGHT", 2, -16)
+    scrollBar:SetPoint("BOTTOMLEFT", scroll, "BOTTOMRIGHT", 2, 16)
+    scrollBar:SetWidth(8)
+    scrollBar:SetOrientation("VERTICAL")
+    scrollBar:SetValueStep(1)
+    scrollBar:SetObeyStepOnDrag(true)
+    scrollBar:SetMinMaxValues(0, 0)
+    scrollBar:SetValue(0)
+
+    local thumb = scrollBar:CreateTexture(nil, "THUMB")
+    thumb:SetSize(8, 30)
+    thumb:SetColorTexture(0.5, 0.42, 0.12, 0.85)
+    scrollBar:SetThumbTexture(thumb)
+
+    scrollBar:SetScript("OnValueChanged", function(self, value)
+        scroll:SetVerticalScroll(value)
+    end)
+    scroll:SetScript("OnScrollRangeChanged", function(self, _, yRange)
+        local range = math.max(0, yRange)
+        scrollBar:SetMinMaxValues(0, range)
+        scrollBar:SetValue(math.min(scrollBar:GetValue(), range))
+        scrollBar:SetShown(range > 0)
+    end)
+    scroll:SetScript("OnMouseWheel", function(self, delta)
+        local cur = scrollBar:GetValue()
+        local min, max = scrollBar:GetMinMaxValues()
+        scrollBar:SetValue(math.max(min, math.min(max, cur - delta * 40)))
+    end)
+    scroll:SetScript("OnSizeChanged", function(self)
+        scrollChild:SetWidth(self:GetWidth())
+    end)
 
     -- Refresh when panel is shown
     panel:SetScript("OnShow", function() GA:RefreshHistoryPanel() end)
@@ -82,13 +117,11 @@ function GA:RefreshHistoryPanel()
     local panel = GA.HistoryPanel
     if not panel or not panel:IsShown() then return end
 
-    -- Clear previous children
+    -- Hide all previously created children before rebuilding
     local child = panel.scrollChild
     for _, v in pairs({ child:GetChildren() }) do
         v:Hide()
-        v:SetParent(nil)
     end
-    -- Also remove font strings
     for _, fs in pairs({ child:GetRegions() }) do
         fs:Hide()
     end

@@ -5,6 +5,18 @@ local GA = GoldAdvisor
 
 local activeMood = nil   -- set on first build from settings
 
+-- Returns the spot name from the most recent session for a given method, or nil.
+local function GetLastSpot(method)
+    local sessions = GoldAdvisorDB.sessions
+    for i = #sessions, 1, -1 do
+        local s = sessions[i]
+        if s.method == method and s.spot and s.spot ~= "" then
+            return s.spot
+        end
+    end
+    return nil
+end
+
 function GA:BuildRecommendPanel(parent)
     local panel = CreateFrame("Frame", nil, parent)
     panel:SetAllPoints(parent)
@@ -68,6 +80,9 @@ function GA:BuildRecommendPanel(parent)
     end)
     refreshBtn:SetPoint("BOTTOMRIGHT", panel, "BOTTOMRIGHT", -6, 6)
 
+    -- Refresh whenever this tab is shown
+    panel:SetScript("OnShow", function() GA:RefreshRecommendations() end)
+
     GA:RefreshRecommendations()
 end
 
@@ -113,7 +128,7 @@ function GA:BuildRecommendRow(parent, rank)
     -- Start session button
     local startBtn = GA:CreateButton(row, "▶ Start", 80, 20, function()
         if row.method then
-            GA:StartSession(row.method, "", activeMood)
+            GA:PromptStartSession(row.method, activeMood)
         end
     end)
     startBtn:SetPoint("BOTTOMRIGHT", row, "BOTTOMRIGHT", -4, 4)
@@ -144,12 +159,16 @@ function GA:RefreshRecommendations()
     local recs = GA:GetRecommendations(activeMood)
 
     -- Update market strip
-    local marketParts = {}
-    for _, method in ipairs({ "herbalism", "mining" }) do
-        local badge = GA:GetMarketBadge(method)
-        table.insert(marketParts, GA.MethodLabels[method] .. ": " .. badge)
+    if not GA.hasAuctionator then
+        panel.marketLabel:SetText("|cffFF9900Market: Auctionator not found — scan required|r")
+    else
+        local marketParts = {}
+        for _, method in ipairs({ "herbalism", "mining" }) do
+            local badge = GA:GetMarketBadge(method)
+            table.insert(marketParts, GA.MethodLabels[method] .. ": " .. badge)
+        end
+        panel.marketLabel:SetText("Market: " .. table.concat(marketParts, "  |  "))
     end
-    panel.marketLabel:SetText("Market: " .. table.concat(marketParts, "  |  "))
 
     -- Update rows
     for i = 1, 3 do
@@ -158,7 +177,8 @@ function GA:RefreshRecommendations()
         if rec then
             row.method = rec.method
             row.methodLabel:SetText(rec.label)
-            row.spotLabel:SetText("(no spot data yet)")
+            local lastSpot = GetLastSpot(rec.method)
+            row.spotLabel:SetText(lastSpot and ("Last: " .. lastSpot) or "")
             row.gphLabel:SetText(string.format("~%s GPH", GA:FormatCopper(math.floor(rec.estimatedGPH))))
             row.mktBadge:SetText(GA:GetMarketBadge(rec.method))
             row.startBtn:Enable()

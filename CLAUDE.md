@@ -66,7 +66,7 @@ Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
 ```
 - **BaseGPH**: personal avg GPH from sessions, falls back to `communityGPHDefaults`
 - **MarketMod**: 1.25 (hot >20% above 14d avg) | 1.0 (normal) | 0.8 (slow >15% below)
-- **RecencyMod**: 1.05–1.1 if spot not run in 3+ days
+- **RecencyMod**: flat 1.1 boost if spot not run in 3+ days (`RECENCY_MOD_BOOST` in Config.lua)
 - **MoodMatch**: 1.0 if method matches mood, 0.5 if not (from MOOD_METHOD_MAP)
 
 ### Market Signal Labels
@@ -86,17 +86,35 @@ Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
 | Get item link | `select(2, GetItemInfo(itemID))` |
 | Current time | `time()` (Unix) |
 | Player name/realm | `UnitName("player")`, `GetRealmName()` |
-| TSM price | `TSM_API.GetCustomPriceValue(source, itemString)` |
-| Auctionator price | `Auctionator.API.v1.GetAuctionPriceByItemLink(addonName, link)` |
-| Auctionator history | `Auctionator.API.v1.GetPriceHistoryByItemLink(addonName, link)` |
+| TSM price | `TSMAPI.GetCustomPriceValue(source, itemString)` — global is `TSMAPI`, NOT `TSM_API` |
+| TSM region avg | `TSMAPI.GetCustomPriceValue("dbregionmarketavg", "i:"..itemID)` |
+| Auctionator price (by ID) | `Auctionator.API.v1.GetAuctionPriceByItemID(addonName, itemID)` |
+| Auctionator price (by link) | `Auctionator.API.v1.GetAuctionPriceByItemLink(addonName, link)` |
+| Auctionator history | **Does not exist.** We roll our own via `GoldAdvisorDB.priceHistory` |
+| Item info | `C_Item.GetItemInfo(itemID)` — `GetItemInfo()` deprecated since 10.2.6 |
 | Frame creation | `CreateFrame("Frame", name, parent, template)` |
+
+### Auctionator Public API (v1) — complete list
+Only three functions exist in the supported API surface:
+1. `Auctionator.API.v1.GetAuctionPriceByItemID(callerID, itemID)` → copper or nil
+2. `Auctionator.API.v1.GetAuctionPriceByItemLink(callerID, itemLink)` → copper or nil
+3. `Auctionator.API.v1.MultiSearch(callerID, terms)` → requires AH open
+
+All other Auctionator functions are internal and may break without warning.
 
 ### Dependency Detection (Core.lua after ADDON_LOADED)
 ```lua
 self.hasAuctionator = (Auctionator and Auctionator.API ~= nil)
-self.hasTSM         = (TSM_API ~= nil)
+self.hasTSM         = (TSMAPI ~= nil)  -- TSMAPI, not TSM_API
 ```
 Auctionator is required for market features. TSM is optional — used for region avg fallback only.
+
+### Price History Strategy
+Since Auctionator exposes no history API, GoldAdvisor builds its own rolling record:
+- Every time we read a price from Auctionator, `GA:RecordItemPrice(itemID, price)` stores `{price, time}` in `GoldAdvisorDB.priceHistory[itemID]`
+- Entries older than 14 days are pruned on each write
+- `GA:GetStoredPriceAvg(itemID, days)` returns the average over stored entries
+- On first use (no history), `GetAggregateMarketMod` returns `1.0` (Normal) — degrades gracefully
 
 ---
 
@@ -125,10 +143,11 @@ Auctionator is required for market features. TSM is optional — used for region
 
 ## Open Questions / Notes
 
-1. **Auctionator API** — verify `GetPriceHistoryByItemLink` exists in current Auctionator release before relying on it. May need fallback if not exposed.
-2. **Signal item IDs** — Midnight herb/ore itemIDs are TBD until expansion launches. `Config.lua` has empty tables ready; this will be a one-line-per-item update.
-3. **Loot log depth** — Phase 6 decision: log everything vs. price-threshold filter. Defer until Phase 6 performance testing.
-4. **TSM API version** — `TSM_API` global vs newer `TradeSkillMaster` namespace — check at runtime.
+1. **Auctionator history API — RESOLVED:** `GetPriceHistoryByItemLink` does not exist. Auctionator's public API has exactly three functions (see above). We build our own price history stored in `GoldAdvisorDB.priceHistory`.
+2. **TSM global — RESOLVED:** Correct global is `TSMAPI` (not `TSM_API`). TSM v4.14.x, no rebrand, fully working in Midnight.
+3. **Signal item IDs** — Midnight herb/ore itemIDs are TBD. `Config.lua` has empty tables ready; one-line-per-item update when datamined.
+4. **Loot log depth** — Currently logs all items above 0 price. If performance is an issue, add a minimum-price filter in `LogLootItem`.
+5. **Interface version** — Set to `120001` (WoW Midnight 12.0.1). Update when new patches release.
 
 ---
 
@@ -141,39 +160,43 @@ Auctionator is required for market features. TSM is optional — used for region
 - [x] Basic main window with tab scaffold (MainFrame.lua, Widgets.lua)
 - [x] Settings tab with toggles
 
-### Phase 2 — Session Tracking
-- [ ] Start/End Session flow (Sessions.lua)
-- [ ] `PLAYER_MONEY` event tracking + gold delta calc
-- [ ] Session save to DB
-- [ ] Active session HUD overlay (SessionPanel.lua)
-- [ ] History tab — session list view (HistoryPanel.lua)
+### Phase 2 — Session Tracking ✅ COMPLETE
+- [x] Start/End Session flow (Sessions.lua) — includes `PromptStartSession` / `PromptEndSession` with StaticPopup dialogs
+- [x] `PLAYER_MONEY` event tracking + gold delta calc — live GPH updates every second via C_Timer ticker
+- [x] Session save to DB — `SaveSession` calls `RebuildMethodStats` cache
+- [x] Active session HUD overlay (SessionPanel.lua) — draggable, shows gold/GPH/elapsed, prompts for note on end
+- [x] History tab — Timeline (reverse-chrono) + By Method views with scroll frame
 
-### Phase 3 — Market Integration
-- [ ] Auctionator API hook + price read (Market.lua)
-- [ ] TSM supplemental hook
-- [ ] Signal item registry (Config.lua population post-Midnight)
-- [ ] Market modifier calculation + label output
-- [ ] Market strip in Recommend tab
+### Phase 3 — Market Integration ✅ COMPLETE (pending live data)
+- [x] Auctionator API hook + price read — `GetAuctionatorPrice` + `GetAuctionatorHistoryAvg` in Market.lua
+- [x] TSM supplemental hook — `GetTSMRegionAvg` in Market.lua; used as fallback when Auctionator data absent
+- [x] Market modifier calculation + label output — `GetAggregateMarketMod`, `GetMarketLabel`, `GetMarketBadge`
+- [x] Market strip in Recommend tab — live badge output in RecommendPanel.lua
+- [~] Signal item IDs — Config.lua has empty tables ready; **blocked until Midnight launches** (one-line-per-item update)
 
-### Phase 4 — Recommendation Engine
-- [ ] Scoring algorithm in Recommender.lua (BaseGPH × marketMod × recencyMod × moodMod)
-- [ ] Mood filter bar (interactive)
-- [ ] Top-3 recommendation output (RecommendPanel.lua)
-- [ ] "Why this?" tooltip per recommendation
-- [ ] One-click Start Session from recommendation
+### Phase 4 — Recommendation Engine ✅ COMPLETE
+- [x] Scoring algorithm — `ScoreMethod` + `GetScoreBreakdown` in Recommender.lua
+- [x] Mood filter bar (interactive) — mood buttons update `activeMood`, re-scores immediately
+- [x] Top-3 recommendation output — `GetRecommendations` → displayed in three rows in RecommendPanel.lua
+- [x] "Why this?" tooltip — `GetWhyText` rendered as `OnEnter` GameTooltip on each row
+- [x] One-click Start Session from recommendation — calls `PromptStartSession` (spot name dialog)
 
-### Phase 5 — Stats & Polish
-- [ ] By-Method aggregated stats view
-- [ ] History timeline view
-- [ ] Community GPH defaults (research + configure)
-- [ ] Daily Briefing widget on login
-- [ ] UI polish pass — colors, iconography, spacing
+### Phase 5 — Stats & Polish ✅ COMPLETE
+- [x] By-Method aggregated stats view — `BuildByMethodView` in HistoryPanel.lua
+- [x] History timeline view — `BuildTimelineView` in HistoryPanel.lua (reverse-chrono)
+- [x] Community GPH defaults — hardcoded in Config.lua (`herbalism=60k, mining=55k`, etc.)
+- [x] Daily Briefing widget — `UI/DailyBriefing.lua`; shown once/day via `GoldAdvisorCharDB.lastBriefingDate`; 2s delayed via `C_Timer.After` after PLAYER_ENTERING_WORLD; shows top market, best method this week, last session, today's pick
+- [x] UI polish pass:
+  - Spot label in recommendation rows now shows last used spot from session history (or blank)
+  - RecommendPanel refreshes on tab show via `OnShow`
+  - Market strip shows orange "Auctionator not found" when dependency missing
+  - Session HUD gold delta colored green/red based on sign
 
-### Phase 6 — QoL & Release
-- [ ] Slash commands (`/ga`, `/goldadvisor`)
-- [ ] Item loot logging (hook `CHAT_MSG_LOOT`)
-- [ ] Schema versioning + migration logic
-- [ ] CurseForge packaging + README
+### Phase 6 — QoL & Release ✅ COMPLETE
+- [x] Slash commands (`/ga`, `/goldadvisor`) — both registered in Core.lua with full handler (open, start, end, status, help)
+- [x] Item loot logging — `CHAT_MSG_LOOT` registered in Core.lua; `OnLootReceived` in Sessions.lua parses item link + count, snapshots Auctionator/TSM price, stores in `activeSession.items[itemID]`
+- [x] Schema versioning + migration logic — bumped to v2; `MigrateDB` backfills missing `items = {}` and strips accidentally-persisted `currentGold` from v1 sessions
+- [x] CurseForge packaging — `.pkgmeta` with externals (LibStub) and ignore list; `README.md` with full feature/usage/scoring docs
 
 ---
 

@@ -46,7 +46,7 @@ function GA:BuildSessionPanel()
 
     -- End session button
     local endBtn = GA:CreateButton(f, "End Session", 100, 20, function()
-        GA:EndSession(nil)
+        GA:PromptEndSession()
     end)
     endBtn:SetPoint("BOTTOM", f, "BOTTOM", 0, 6)
     f.endBtn = endBtn
@@ -87,10 +87,15 @@ function GA:RefreshSessionHUD()
     local spot = s.spot ~= "" and (" — " .. s.spot) or ""
     f.methodLabel:SetText("|cff00FF00●|r " .. methodName .. spot)
 
-    -- Gold delta
+    -- Gold delta (green positive, red negative)
     local delta = GA:GetSessionGoldDelta()
     local sign  = delta >= 0 and "+" or ""
     f.goldLabel:SetText("Gold: " .. sign .. GA:FormatCopper(delta))
+    if delta >= 0 then
+        f.goldLabel:SetTextColor(0.2, 1.0, 0.2, 1)
+    else
+        f.goldLabel:SetTextColor(1.0, 0.3, 0.3, 1)
+    end
 
     -- Live GPH
     local liveGPH = GA:GetSessionLiveGPH()
@@ -104,7 +109,3 @@ function GA:RefreshSessionHUD()
     f.timeLabel:SetText(string.format("Time: %02d:%02d:%02d", h, m, sc))
 end
 
--- Expose Refresh for PLAYER_MONEY hook
-function GA.SessionPanel_Refresh()
-    GA:RefreshSessionHUD()
-end

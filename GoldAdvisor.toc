@@ -1,0 +1,22 @@
+## Interface: 110002
+## Title: GoldAdvisor
+## Notes: Contextual gold-making recommendations based on market data and your session history.
+## Author: Jeff Derbes
+## Version: 0.1.0
+## SavedVariables: GoldAdvisorDB
+## SavedVariablesPerCharacter: GoldAdvisorCharDB
+## OptionalDeps: Auctionator, TradeSkillMaster
+
+libs\LibStub.lua
+
+Config.lua
+DB.lua
+Market.lua
+Sessions.lua
+Recommender.lua
+UI\Widgets.lua
+UI\MainFrame.lua
+UI\RecommendPanel.lua
+UI\SessionPanel.lua
+UI\HistoryPanel.lua
+Core.lua

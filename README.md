@@ -22,7 +22,7 @@ GoldAdvisor tells you what to farm **right now** — based on current market con
 
 | Addon | Required? | Purpose |
 |---|---|---|
-| [Auctionator](https://www.curseforge.com/wow/addons/auctionator) | **Required** | Current prices and 14-day price history |
+| [Auctionator](https://www.curseforge.com/wow/addons/auctionator) | **Required** | Current prices and local rolling price snapshots |
 | [TradeSkillMaster](https://www.curseforge.com/wow/addons/tradeskillmaster) | Optional | Region average prices as fallback data |
 
 GoldAdvisor is fully functional with Auctionator alone. Run an AH scan in Auctionator before opening GoldAdvisor for the most accurate market data.
@@ -78,7 +78,7 @@ Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
 
 ## Notes for Midnight Launch
 
-Signal item IDs (Midnight herbs, ores, dungeon drops) are left empty in `Config.lua` pending datamining at expansion launch. Once itemIDs are known, add them to `GoldAdvisor.SignalItems` — the scoring engine will pick them up automatically on next login.
+Signal item IDs (Midnight herbs, ores, dungeon drops) are left empty in `Config.lua` pending datamining at expansion launch. Once itemIDs are known, add them to `GoldAdvisor.SignalItems` and GoldAdvisor will start building its own rolling local price history from scanned prices on future use.
 
 ---
 

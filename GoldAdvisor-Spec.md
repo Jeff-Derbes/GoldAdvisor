@@ -54,7 +54,7 @@ Tracks and **persists** every farming session. This is the core data engine — 
 ### 2.3 Market Awareness
 Hooks into **Auctionator** (primary) and **TSM** (supplemental, if present) to read price data already on the client. No external API calls — uses what you've already scanned.
 
-Auctionator is the baseline dependency. Its scan data is the source of truth for current prices and price history. TSM data is read opportunistically when available to fill gaps (e.g. region averages), but the addon is fully functional with Auctionator alone.
+Auctionator is the baseline dependency. Its scan data is the source of truth for current prices. GoldAdvisor stores its own rolling local price history snapshots over time. TSM data is read opportunistically when available to fill gaps (e.g. region averages), but the addon is fully functional with Auctionator alone.
 
 For each farmable method, GoldAdvisor tracks a set of **"signal items"** — the key commodities that indicate whether a method is above or below its baseline value.
 
@@ -77,7 +77,7 @@ Calculated from: `(current price / 14-day avg) - 1`. Hot = >20% above avg, Slow 
 ### 2.4 Recommendation Engine
 Combines three signals into a ranked list of top 3 recommendations.
 
-**Opportunity Score formula (per method/spot):**
+**Opportunity Score formula (current implementation: per method):**
 
 ```
 Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
@@ -85,13 +85,13 @@ Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
 
 | Factor | Logic |
 |---|---|
-| `BaseGPH` | Your personal avg GPH for this method/spot (from session history). Defaults to community estimate if no personal data yet. |
+| `BaseGPH` | Your personal avg GPH for this method (from session history). Defaults to community estimate if no personal data yet. |
 | `MarketMod` | 1.0 = normal, 1.25 = hot market, 0.8 = slow market |
-| `RecencyMod` | Slight boost (1.05–1.1) if you haven't run this spot in 3+ days — encourages variety and freshness |
+| `RecencyMod` | Slight boost (1.05–1.1) if you haven't run this method in 3+ days — encourages variety and freshness |
 | `MoodMatch` | 1.0 if method matches selected mood, 0.5 if it doesn't — ensures off-mood methods are deprioritized but not hidden |
 
 **Output panel shows:**
-- Rank 1–3 with method name, spot suggestion, estimated GPH, market signal badge
+- Rank 1–3 with method name, last-used spot label if known, estimated GPH, market signal badge
 - "Why this?" tooltip explaining which factors drove the score
 - One-click **Start Session** from any recommendation
 
@@ -103,7 +103,7 @@ A secondary tab showing your personal farming history and aggregate performance.
 **Views:**
 - **Timeline** — recent sessions in reverse chronological order, gold earned, GPH, method tag
 - **By Method** — avg GPH, total gold, session count, best/worst session per method
-- **Market Trends** — price history chart for signal items (sourced from TSM historical data if available)
+- **Market Trends** — deferred stretch goal; current implementation stores local rolling price history snapshots for scoring but does not yet render a chart
 
 ---
 
@@ -216,34 +216,25 @@ GoldAdvisorCharDB = {
 
 **Auctionator integration** (primary):
 ```lua
--- Auctionator exposes a versioned API
-local function GetAuctionatorPrice(itemLink)
+-- Auctionator exposes a small versioned API surface
+local function GetAuctionatorPrice(itemID)
   if not Auctionator or not Auctionator.API then return nil end
-  -- Returns current scanned price in copper
-  return Auctionator.API.v1.GetAuctionPriceByItemLink("GoldAdvisor", itemLink)
+  return Auctionator.API.v1.GetAuctionPriceByItemID("GoldAdvisor", itemID)
 end
 
--- Price history (Auctionator stores scan history natively)
-local function GetAuctionatorHistoryAvg(itemLink, days)
-  if not Auctionator or not Auctionator.API then return nil end
-  -- Returns table of { price, time } entries; we average over `days`
-  local history = Auctionator.API.v1.GetPriceHistoryByItemLink("GoldAdvisor", itemLink)
-  if not history or #history == 0 then return nil end
-
-  local cutoff = time() - (days * 86400)
-  local sum, count = 0, 0
-  for _, entry in ipairs(history) do
-    if entry.time >= cutoff then
-      sum   = sum + entry.price
-      count = count + 1
-    end
-  end
-  return count > 0 and math.floor(sum / count) or nil
+-- GoldAdvisor builds its own rolling local history when it reads prices
+function GoldAdvisor:RecordItemPrice(itemID, price)
+  -- Store { price, time } snapshots in GoldAdvisorDB.priceHistory[itemID]
 end
 
-local function GetMarketModifier(itemLink)
-  local current = GetAuctionatorPrice(itemLink)
-  local avg     = GetAuctionatorHistoryAvg(itemLink, 14)
+function GoldAdvisor:GetStoredPriceAvg(itemID, days)
+  -- Average local snapshots over the requested window
+end
+
+local function GetMarketModifier(itemID)
+  local current = GetAuctionatorPrice(itemID)
+  GoldAdvisor:RecordItemPrice(itemID, current)
+  local avg = GoldAdvisor:GetStoredPriceAvg(itemID, 14)
   if not current or not avg or avg == 0 then return 1.0 end
   return current / avg
 end
@@ -252,9 +243,9 @@ end
 **TSM supplemental** (optional, used for region-level data when available):
 ```lua
 local function GetTSMRegionAvg(itemID)
-  if not TSM_API then return nil end
+  if not TSMAPI then return nil end
   local itemString = "i:" .. itemID
-  return TSM_API.GetCustomPriceValue("dbregionmarketavg", itemString)
+  return TSMAPI.GetCustomPriceValue("dbregionmarketavg", itemString)
 end
 ```
 
@@ -263,7 +254,7 @@ end
 -- In Core.lua after ADDON_LOADED
 function GoldAdvisor:CheckDependencies()
   self.hasAuctionator = (Auctionator and Auctionator.API ~= nil)
-  self.hasTSM         = (TSM_API ~= nil)
+  self.hasTSM         = (TSMAPI ~= nil)
 
   if not self.hasAuctionator then
     print("|cffff9900GoldAdvisor:|r Auctionator not found — market features disabled. "
@@ -463,7 +454,7 @@ end
 | Get item link | `select(2, GetItemInfo(itemID))` |
 | Current time | `time()` (Unix) |
 | Player name/realm | `UnitName("player")`, `GetRealmName()` |
-| TSM price | `TSM_API.GetCustomPriceValue(source, itemString)` |
+| TSM price | `TSMAPI.GetCustomPriceValue(source, itemString)` |
 | Auctionator price | `Auctionator.API.v1.GetAuctionPriceByItemLink(addonName, link)` |
 | Frame creation | `CreateFrame("Frame", name, parent, template)` |
 
@@ -483,7 +474,7 @@ These could be v2 additions after the core loop is solid.
 
 ## 8. Open Questions Before Build
 
-1. **Auctionator API version** — confirm `Auctionator.API.v1.GetPriceHistoryByItemLink` is available in the current Midnight-era Auctionator release (may need to verify against source or addon author docs)
+1. **Auctionator history** — resolved in implementation by storing local rolling price snapshots in `GoldAdvisorDB.priceHistory`; no public `GetPriceHistoryByItemLink` dependency
 2. **Require TSM as a dependency, or make it fully optional?** — **Resolved:** Auctionator is the required baseline. TSM is optional/supplemental. The addon degrades gracefully without TSM (loses region avg comparison; everything else works).
 3. **Signal item IDs** — research and populate Midnight herb/ore itemIDs once expansion launches; Config.lua is structured to make this a fast update
 4. **Item loot logging depth** — log everything, or only items above a price threshold? (Performance consideration)

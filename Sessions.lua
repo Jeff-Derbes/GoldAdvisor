@@ -189,7 +189,7 @@ function GA:LogLootItem(itemID, count, itemLink)
     if GA.hasAuctionator and itemLink then
         price = Auctionator.API.v1.GetAuctionPriceByItemLink("GoldAdvisor", itemLink) or 0
     elseif GA.hasTSM then
-        price = TSM_API.GetCustomPriceValue("dbmarket", "i:" .. itemID) or 0
+        price = TSMAPI.GetCustomPriceValue("dbmarket", "i:" .. itemID) or 0
     end
 
     if not s.items[itemID] then

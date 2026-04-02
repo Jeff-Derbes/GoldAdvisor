@@ -160,7 +160,11 @@ function GA:RefreshRecommendations()
 
     -- Update market strip
     if not GA.hasAuctionator then
-        panel.marketLabel:SetText("|cffFF9900Market: Auctionator not found — scan required|r")
+        if GA:GetSetting("auctionatorEnabled") then
+            panel.marketLabel:SetText("|cffFF9900Market: Auctionator unavailable — install/scan required|r")
+        else
+            panel.marketLabel:SetText("|cffFF9900Market: Auctionator integration disabled in settings|r")
+        end
     else
         local marketParts = {}
         for _, method in ipairs({ "herbalism", "mining" }) do

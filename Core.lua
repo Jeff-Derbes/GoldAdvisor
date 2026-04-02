@@ -61,10 +61,13 @@ end
 -- ── Dependency detection ──────────────────────────────────────────────────────
 
 function GA:CheckDependencies()
-    GA.hasAuctionator = (Auctionator ~= nil and Auctionator.API ~= nil)
-    GA.hasTSM         = (TSMAPI ~= nil)  -- correct global is TSMAPI, not TSM_API
+    GA.auctionatorAvailable = (Auctionator ~= nil and Auctionator.API ~= nil)
+    GA.tsmAvailable         = (TSMAPI ~= nil)  -- correct global is TSMAPI, not TSM_API
 
-    if not GA.hasAuctionator then
+    GA.hasAuctionator = GA.auctionatorAvailable and GA:GetSetting("auctionatorEnabled")
+    GA.hasTSM         = GA.tsmAvailable and GA:GetSetting("tsmEnabled")
+
+    if GA:GetSetting("auctionatorEnabled") and not GA.auctionatorAvailable then
         print(GA.PREFIX
             .. "|cffFF9900Auctionator not found.|r Market features disabled. "
             .. "Install and scan Auctionator for full functionality.")

@@ -159,6 +159,11 @@ function GA:BuildSettingsPanel(parent)
         cb:SetChecked(GA:GetSetting(settingKey))
         cb:SetScript("OnClick", function(self)
             GA:SetSetting(settingKey, self:GetChecked())
+            if settingKey == "auctionatorEnabled" or settingKey == "tsmEnabled" then
+                GA:CheckDependencies()
+                GA:RefreshRecommendations()
+                GA:RefreshDailyBriefing()
+            end
         end)
 
         return cb

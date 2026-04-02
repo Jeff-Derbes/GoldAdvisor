@@ -66,7 +66,7 @@ Score = BaseGPH × MarketMod × RecencyMod × MoodMatch
 ```
 - **BaseGPH**: personal avg GPH from sessions, falls back to `communityGPHDefaults`
 - **MarketMod**: 1.25 (hot >20% above 14d avg) | 1.0 (normal) | 0.8 (slow >15% below)
-- **RecencyMod**: flat 1.1 boost if spot not run in 3+ days (`RECENCY_MOD_BOOST` in Config.lua)
+- **RecencyMod**: flat 1.1 boost if method not run in 3+ days (`RECENCY_MOD_BOOST` in Config.lua)
 - **MoodMatch**: 1.0 if method matches mood, 0.5 if not (from MOOD_METHOD_MAP)
 
 ### Market Signal Labels
